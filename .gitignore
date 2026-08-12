@@ -12,3 +12,7 @@ work/
 .env
 *.env
 AIPING_API_KEY*
+
+# Python 缓存
+__pycache__/
+*.pyc

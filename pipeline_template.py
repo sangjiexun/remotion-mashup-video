@@ -4,6 +4,7 @@
 视频理解 + 混剪数据生成流水线（模板，可独立使用）
 
 子命令：
+  download    <url> [--out-dir DIR]                 # yt-dlp 嗅探下载（tv_android 破解 403，最高 1080p）
   understand <video> [--frames N] [--json]   # VLM 识别理解（aiping Qwen3-VL，OpenAI 兼容）
   gen-data    <keypoints.json>                # keypoints → Remotion data.ts 片段
 
@@ -14,6 +15,7 @@
   FFMPEG_BIN        可选，默认指向 ffmpeg-static 二进制
 
 用法示例：
+  python pipeline_template.py download "https://www.youtube.com/watch?v=xxx"
   AIPING_API_KEY=xxx python pipeline_template.py understand demo.mp4 --json
   python pipeline_template.py gen-data demo.mp4.keypoints.json
 """
@@ -97,6 +99,41 @@ def _b64(path):
         return base64.b64encode(f.read()).decode("ascii")
 
 
+def cmd_download(args):
+    """yt-dlp 嗅探下载。合规守卫：默认只允许 CC/授权/自有内容。"""
+    if not (args.cc_licensed or args.i_own_this):
+        raise SystemExit(
+            "合规守卫：YouTube 下载仅限 CC/授权/自有内容。\n"
+            "请确认来源后显式加 --cc-licensed 或 --i-own-this 再运行。")
+    try:
+        import yt_dlp
+    except ImportError:
+        raise SystemExit("缺少 yt-dlp，先安装: pip install yt-dlp")
+    os.makedirs(args.out_dir, exist_ok=True)
+    # 403 破解：tv_android player_client（本机实测有效；其他机器若失败按
+    # chrome cookies → edge cookies → web_safari → tv_android 顺序尝试）
+    ydl_opts = {
+        "extractor_args": {"youtube": ["player_client=tv_android"]},
+        "format": "bv*[height<=1080]+ba/b[height<=1080]",
+        "merge_output_format": "mp4",
+        "outtmpl": os.path.join(args.out_dir, "%(id)s.%(ext)s"),
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+    }
+    if args.proxy:
+        ydl_opts["proxy"] = args.proxy
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(args.url, download=True)
+        path = ydl.prepare_filename(info)
+        if not path.endswith(".mp4"):
+            path = os.path.splitext(path)[0] + ".mp4"
+        print(f"[OK] {path}")
+        print(f"    标题: {info.get('title', '')}")
+        print(f"    时长: {info.get('duration', '?')}s  播放: {info.get('view_count', '?')}")
+        print(f"    许可: {info.get('license', 'NA')}  上传者: {info.get('uploader', '?')}")
+
+
 def cmd_understand(args):
     prompt = (args.prompt or
               "你是一个视频理解助手。基于抽帧：(1) 一句话概括主题；(2) 列出 3-5 个重点"
@@ -114,14 +151,28 @@ def cmd_understand(args):
     print(f"[OK] {out}")
 
 
+def _strip_fence(s):
+    """VLM 常把 JSON 包在 ```json 围栏里，剥离后 json.loads 才能解析。"""
+    s = s.strip()
+    s = re.sub(r"^```(?:json)?\s*", "", s)
+    s = re.sub(r"\s*```$", "", s)
+    return s.strip()
+
+
 def cmd_gen_data(args):
     with open(args.input, encoding="utf-8") as f:
         data = json.load(f)
     if isinstance(data, dict) and "result" in data:
-        try:
-            data = json.loads(data["result"])
-        except Exception:
-            data = data["result"] if isinstance(data["result"], list) else []
+        raw = data["result"]
+        if isinstance(raw, str):
+            try:
+                data = json.loads(_strip_fence(raw))
+            except Exception:
+                data = []
+        elif isinstance(raw, list):
+            data = raw
+        else:
+            data = []
     if isinstance(data, dict):
         data = data.get("keypoints", [])
     captions, kws = [], []
@@ -161,6 +212,13 @@ def cmd_gen_data(args):
 def main():
     p = argparse.ArgumentParser(description="视频理解 + Remotion 数据生成流水线")
     sub = p.add_subparsers(dest="cmd")
+    d = sub.add_parser("download")
+    d.add_argument("url")
+    d.add_argument("--out-dir", default="work/yt_downloads")
+    d.add_argument("--cc-licensed", action="store_true", help="来源为 CC 授权内容")
+    d.add_argument("--i-own-this", action="store_true", help="来源为自己拥有/原创内容")
+    d.add_argument("--proxy", default="")
+    d.set_defaults(func=cmd_download)
     u = sub.add_parser("understand")
     u.add_argument("video")
     u.add_argument("--frames", type=int, default=4)

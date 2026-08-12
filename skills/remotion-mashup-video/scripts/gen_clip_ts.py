@@ -11,8 +11,34 @@
 import argparse
 import json
 import os
+import re
 
 FPS = 30
+
+
+def _strip_fence(s):
+    """VLM 常把 JSON 包在 ```json 围栏里，剥离后 json.loads 才能解析。"""
+    s = s.strip()
+    s = re.sub(r"^```(?:json)?\s*", "", s)
+    s = re.sub(r"\s*```$", "", s)
+    return s.strip()
+
+
+def _load_keypoints(path):
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if isinstance(data, dict) and "result" in data:
+        raw = data["result"]
+        if isinstance(raw, str):
+            try:
+                data = json.loads(_strip_fence(raw))
+            except Exception:
+                data = []
+        elif isinstance(raw, list):
+            data = raw
+        else:
+            data = []
+    return data
 
 
 def build(data, clip_id, placeholder):
@@ -52,12 +78,7 @@ def main():
     a = p.parse_args()
 
     with open(a.input, encoding="utf-8") as f:
-        data = json.load(f)
-    if isinstance(data, dict) and "result" in data:
-        try:
-            data = json.loads(data["result"])
-        except Exception:
-            data = data["result"] if isinstance(data["result"], list) else []
+        data = _load_keypoints(a.input)
 
     clip, kws = build(data, a.clip_id, a.placeholder)
 
