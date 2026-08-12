@@ -1,0 +1,14 @@
+# 依赖与产物
+node_modules/
+out/
+work/
+*.mp4
+*.keypoints.json
+*.frames/
+.npm-cache/
+.chrome-cache/
+
+# 凭证（绝不提交）
+.env
+*.env
+AIPING_API_KEY*
